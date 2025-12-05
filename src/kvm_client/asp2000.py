@@ -85,6 +85,9 @@ class Decoder:
             code = bs.read(4)
             if code == 9:
                 break
+            elif code == 0:
+
+                (txb, tyb) = self.next_tile(txb, tyb, width, height)
             elif code == 5:
                 palette = self.read_palette(bs, colors, 1, color_map)
                 yield txb, tyb, self.read_tile(bs, palette, bits=0)

@@ -1,0 +1,61 @@
+# https://blog.miguelgrinberg.com/post/video-streaming-with-flas
+
+import numpy as np
+from . import asp2000
+
+class Output:
+    def __init__(self):
+        self.Y = np.ndarray((0,0), dtype=np.uint8)
+        self.U = np.ndarray((0,0), dtype=np.uint8)
+        self.V = np.ndarray((0,0), dtype=np.uint8)
+        self.image = np.ndarray((0,0,3), dtype=np.uint8)
+
+    def update_size(self, width: int, height: int):
+        # if self.Y.shape != (height, width):
+        if self.image.shape != (height, width, 3):
+            self.Y = np.ndarray((height, width), dtype=np.uint8)
+            self.U = np.ndarray((height, width), dtype=np.uint8)
+            self.V = np.ndarray((height, width), dtype=np.uint8)
+            self.image = np.ndarray((height, width, 3), dtype=np.uint8)
+
+    def update_rect(self, x: int, y: int, data: list[asp2000.YUV]) -> None:
+        for i in range(8):
+            for j in range(8):
+                self.Y[y*8+j, x*8+i] = data[i+j*8][0]
+                self.U[y*8+j, x*8+i] = data[i+j*8][1]
+                self.V[y*8+j, x*8+i] = data[i+j*8][2]
+                self.image[y*8+j, x*8+i] = data[i+j*8]
+
+    def encode(self) -> bytes:
+        import simplejpeg
+        return simplejpeg.encode_jpeg_yuv_planes(self.Y, self.U, self.V)
+        # return simplejpeg.encode_jpeg(self.image)
+
+
+import asyncio
+
+from quart import Quart, Response, app, current_app
+from .kvm import KVM
+
+app = Quart(__name__)
+
+async def gen(output):
+    while True:
+        await asyncio.sleep(1/30)
+        yield (b'--frame\r\n' + b'Content-Type: image/jpeg\r\n\r\n' + output.encode() + b'\r\n')
+
+@app.route('/video')
+async def video_feed():
+    return Response(gen(current_app.output), mimetype='multipart/x-mixed-replace; boundary=frame')
+
+@app.while_serving
+async def setup():
+    current_app.output = Output()
+    async with KVM("192.168.1.40", 7578, current_app.token, current_app.output) as kvm:
+        current_app.kvm = kvm
+        current_app.add_background_task(kvm.loop)
+        yield
+
+def serve(token):
+    app.token = token
+    app.run(host='0.0.0.0', debug=True)
